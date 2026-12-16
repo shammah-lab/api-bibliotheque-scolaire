@@ -10,5 +10,11 @@
     "nom": "Utilisateur Test",
     "email": "test2@bibliotheque.com",
     "password": "$2b$10$LcoxdM0LXGlpocId.LI7.ehrzjh8vsPnQ14hS2gTiKpHCfXFg/tuG"
+  },
+  {
+    "id": 1795711670302,
+    "nom": "Shammah",
+    "email": "shammah@gmail.com",
+    "password": "$2b$10$D2niib4UuZX/tFimJTd6o.WYBuKWQMvjhPUklv1XHGfd7DLxyETG2"
   }
 ]
