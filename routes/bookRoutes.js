@@ -1,6 +1,7 @@
 
+
 const express = require('express');
-const { readData, writeData } = require('../utils/fileUtils');
+const pool = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
 
 const router = express.Router();
@@ -16,22 +17,16 @@ router.post('/', authMiddleware, async (req, res) => {
             });
         }
 
-        const books = await readData('books.json');
-
-        const nouveauLivre = {
-            id: Date.now(),
-            titre,
-            auteur,
-            categorie,
-            annee
-        };
-
-        books.push(nouveauLivre);
-        await writeData('books.json', books);
+        const resultat = await pool.query(
+            `INSERT INTO books (titre, auteur, categorie, annee)
+             VALUES ($1, $2, $3, $4)
+             RETURNING *`,
+            [titre, auteur, categorie, annee]
+        );
 
         res.status(201).json({
             message: 'Livre ajouté avec succès.',
-            livre: nouveauLivre
+            livre: resultat.rows[0]
         });
 
     } catch (error) {
@@ -42,38 +37,55 @@ router.post('/', authMiddleware, async (req, res) => {
     }
 });
 
-// AFFICHER LES LIVRES AVEC FILTRAGE ET PAGINATION
+// 2. AFFICHER LES LIVRES AVEC FILTRAGE ET PAGINATION
 router.get('/', async (req, res) => {
     try {
-        const books = await readData('books.json');
-
-        // 1. Récupérer les paramètres
         const categorie = req.query.category;
-        const page = Number(req.query.page) || 1;
-        const limit = Number(req.query.limit) || 5;
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 5));
 
-        // 2. Filtrer par catégorie si nécessaire
-        let livresFiltres = books;
+        const debut = (page - 1) * limit;
+
+        let resultatLivres;
+        let resultatTotal;
 
         if (categorie) {
-            livresFiltres = books.filter(book =>
-                book.categorie.toLowerCase() === categorie.toLowerCase()
+            resultatLivres = await pool.query(
+                `SELECT * FROM books
+                 WHERE LOWER(categorie) = LOWER($1)
+                 ORDER BY id
+                 LIMIT $2 OFFSET $3`,
+                [categorie, limit, debut]
+            );
+
+            resultatTotal = await pool.query(
+                `SELECT COUNT(*) FROM books
+                 WHERE LOWER(categorie) = LOWER($1)`,
+                [categorie]
+            );
+
+        } else {
+            resultatLivres = await pool.query(
+                `SELECT * FROM books
+                 ORDER BY id
+                 LIMIT $1 OFFSET $2`,
+                [limit, debut]
+            );
+
+            resultatTotal = await pool.query(
+                'SELECT COUNT(*) FROM books'
             );
         }
 
-        // 3. Calculer la pagination
-        const debut = (page - 1) * limit;
-        const fin = debut + limit;
+        const livresPage = resultatLivres.rows;
+        const totalLivres = Number(resultatTotal.rows[0].count);
 
-        const livresPage = livresFiltres.slice(debut, fin);
-
-        // 4. Retourner le résultat
         res.status(200).json({
             message: 'Liste des livres récupérée avec succès.',
-            totalLivres: livresFiltres.length,
+            totalLivres,
             pageActuelle: page,
             nombreParPage: limit,
-            nombreDePages: Math.ceil(livresFiltres.length / limit),
+            nombreDePages: Math.ceil(totalLivres / limit),
             livres: livresPage
         });
 
@@ -85,16 +97,23 @@ router.get('/', async (req, res) => {
     }
 });
 
-// 4. AFFICHER UN LIVRE PAR SON ID
+// 3. AFFICHER UN LIVRE PAR SON ID
 router.get('/:id', async (req, res) => {
     try {
-        const books = await readData('books.json');
+        const livreId = Number(req.params.id);
 
-        const livre = books.find(
-            book => book.id === Number(req.params.id)
+        if (!Number.isInteger(livreId) || livreId <= 0) {
+            return res.status(400).json({
+                message: 'Identifiant du livre invalide.'
+            });
+        }
+
+        const resultat = await pool.query(
+            'SELECT * FROM books WHERE id = $1',
+            [livreId]
         );
 
-        if (!livre) {
+        if (resultat.rows.length === 0) {
             return res.status(404).json({
                 message: 'Livre introuvable.'
             });
@@ -102,7 +121,7 @@ router.get('/:id', async (req, res) => {
 
         res.status(200).json({
             message: 'Livre récupéré avec succès.',
-            livre
+            livre: resultat.rows[0]
         });
 
     } catch (error) {
@@ -113,11 +132,17 @@ router.get('/:id', async (req, res) => {
     }
 });
 
-// 5. MODIFIER UN LIVRE
+// 4. MODIFIER UN LIVRE
 router.put('/:id', authMiddleware, async (req, res) => {
     try {
         const livreId = Number(req.params.id);
         const { titre, auteur, categorie, annee } = req.body;
+
+        if (!Number.isInteger(livreId) || livreId <= 0) {
+            return res.status(400).json({
+                message: 'Identifiant du livre invalide.'
+            });
+        }
 
         if (!titre || !auteur || !categorie || !annee) {
             return res.status(400).json({
@@ -125,31 +150,26 @@ router.put('/:id', authMiddleware, async (req, res) => {
             });
         }
 
-        const books = await readData('books.json');
-
-        const index = books.findIndex(
-            book => book.id === livreId
+        const resultat = await pool.query(
+            `UPDATE books
+             SET titre = $1,
+                 auteur = $2,
+                 categorie = $3,
+                 annee = $4
+             WHERE id = $5
+             RETURNING *`,
+            [titre, auteur, categorie, annee, livreId]
         );
 
-        if (index === -1) {
+        if (resultat.rows.length === 0) {
             return res.status(404).json({
                 message: 'Livre introuvable.'
             });
         }
 
-        books[index] = {
-            ...books[index],
-            titre,
-            auteur,
-            categorie,
-            annee
-        };
-
-        await writeData('books.json', books);
-
         res.status(200).json({
             message: 'Livre modifié avec succès.',
-            livre: books[index]
+            livre: resultat.rows[0]
         });
 
     } catch (error) {
@@ -160,33 +180,40 @@ router.put('/:id', authMiddleware, async (req, res) => {
     }
 });
 
-// 6. SUPPRIMER UN LIVRE
+// 5. SUPPRIMER UN LIVRE
 router.delete('/:id', authMiddleware, async (req, res) => {
     try {
         const livreId = Number(req.params.id);
-        const books = await readData('books.json');
 
-        const index = books.findIndex(
-            book => book.id === livreId
+        if (!Number.isInteger(livreId) || livreId <= 0) {
+            return res.status(400).json({
+                message: 'Identifiant du livre invalide.'
+            });
+        }
+
+        const resultat = await pool.query(
+            'DELETE FROM books WHERE id = $1 RETURNING *',
+            [livreId]
         );
 
-        if (index === -1) {
+        if (resultat.rows.length === 0) {
             return res.status(404).json({
                 message: 'Livre introuvable.'
             });
         }
 
-        const livreSupprime = books[index];
-
-        books.splice(index, 1);
-        await writeData('books.json', books);
-
         res.status(200).json({
             message: 'Livre supprimé avec succès.',
-            livre: livreSupprime
+            livre: resultat.rows[0]
         });
 
     } catch (error) {
+        if (error.code === '23503') {
+            return res.status(409).json({
+                message: 'Impossible de supprimer ce livre : il est associé à un emprunt.'
+            });
+        }
+
         res.status(500).json({
             message: 'Erreur lors de la suppression du livre.',
             error: error.message

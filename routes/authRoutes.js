@@ -2,9 +2,10 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const pool = require('../db');       
 require('dotenv').config();
 
-const { readData, writeData } = require('../utils/fileUtils');
+
 
 const router = express.Router();
 
@@ -26,11 +27,12 @@ router.post('/register', async (req, res) => {
             });
         }
 
-        const users = await readData('users.json');
+        const resultat = await pool.query(
+    'SELECT * FROM users WHERE email = $1',
+    [email]
+);
 
-        const utilisateurExiste = users.find(
-            user => user.email === email
-        );
+const utilisateurExiste = resultat.rows[0];
 
         if (utilisateurExiste) {
             return res.status(409).json({
@@ -40,17 +42,14 @@ router.post('/register', async (req, res) => {
 
         const hashedPassword = await bcrypt.hash(password, 10);
 
-        const nouvelUtilisateur = {
-            id: Date.now(),
-            nom,
-            email,
-            password: hashedPassword
-        };
+      const resultatInsertion = await pool.query(
+    `INSERT INTO users (nom, email, password)
+     VALUES ($1, $2, $3)
+     RETURNING id, nom, email`,
+    [nom, email, hashedPassword]
+);
 
-        users.push(nouvelUtilisateur);
-
-        await writeData('users.json', users);
-
+const nouvelUtilisateur = resultatInsertion.rows[0];
         res.status(201).json({
             message: 'Inscription réussie !',
             utilisateur: {
@@ -60,7 +59,13 @@ router.post('/register', async (req, res) => {
             }
         });
 
-    } catch (error) {
+        } catch (error) {
+        if (error.code === '23505') {
+            return res.status(409).json({
+                message: 'Cette adresse email est déjà utilisée.'
+            });
+        }
+
         res.status(500).json({
             message: 'Erreur lors de l inscription.',
             error: error.message
@@ -79,12 +84,12 @@ router.post('/login', async (req, res) => {
             });
         }
 
-        const users = await readData('users.json');
+       const resultat = await pool.query(
+    'SELECT * FROM users WHERE email = $1',
+    [email]
+);
 
-        const user = users.find(
-            utilisateur => utilisateur.email === email
-        );
-
+const user = resultat.rows[0];
         if (!user) {
             return res.status(401).json({
                 message: 'Email ou mot de passe incorrect.'
@@ -129,11 +134,12 @@ const authMiddleware = require('../middleware/authMiddleware');
 
 router.get('/profile', authMiddleware, async (req, res) => {
     try {
-        const users = await readData('users.json');
+       const resultat = await pool.query(
+    'SELECT id, nom, email FROM users WHERE id = $1',
+    [req.user.id]
+);
 
-        const user = users.find(
-            utilisateur => utilisateur.id === req.user.id
-        );
+const user = resultat.rows[0];
 
         if (!user) {
             return res.status(404).json({
